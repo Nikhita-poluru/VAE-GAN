@@ -1,21 +1,4 @@
-"""
-vae_gan_tabular_optimized.py
-Optimized VAE-GAN for ALL-NUMERICAL tabular datasets.
 
-Features:
-- Pretrain VAE for stability
-- GAN fine-tuning with feature-matching loss
-- Spectral normalization on Discriminator
-- KS-test & correlation MSE evaluation + PCA plot
-- Checkpointing and CSV output of synthetic samples
-
-Caveats:
-- Designed for numeric-only datasets. If you add categoricals, let me know.
-- Tune hyperparameters (latent_dim, lr, weights) for your dataset size.
-
-Cite: 'Synthetic Tabular Data Generation Using a VAE-GAN Architecture' and
-public implementations (see inline citations in the assistant response).
-"""
 import os
 import math
 import time
@@ -32,31 +15,29 @@ import matplotlib.pyplot as plt
 from tqdm import tqdm
 
 # ----------------------------
-# User config (change if needed)
+# User config 
 # ----------------------------
 CSV_PATH = r"C:\Users\rayud\OneDrive\Pictures\Desktop\vae-gan\data.csv"
 OUT_DIR = "outputs"
 SEED = 42
 BATCH_SIZE = 128
 LATENT_DIM = 32
-PRETRAIN_EPOCHS = 30        # pretrain VAE
-GAN_EPOCHS = 60             # adversarial fine-tuning epochs
+PRETRAIN_EPOCHS = 30        
+GAN_EPOCHS = 60             
 LR_VAE = 1e-3
 LR_D = 1e-4
 KL_WEIGHT = 0.01
 ADV_WEIGHT = 0.2
-FM_WEIGHT = 1.0             # feature-matching weight
+FM_WEIGHT = 1.0             
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-SAMPLE_N = 2000             # number of synthetic rows to generate at end
+SAMPLE_N = 2000             
 CHECKPOINT_INTERVAL = 5
 
 os.makedirs(OUT_DIR, exist_ok=True)
 torch.manual_seed(SEED)
 np.random.seed(SEED)
 
-# ----------------------------
-# Utilities
-# ----------------------------
+
 def to_numpy(t):
     return t.detach().cpu().numpy()
 
@@ -66,8 +47,7 @@ def save_checkpoint(state, filename):
 # ----------------------------
 # Load & preprocess data
 # ----------------------------
-df = pd.read_csv(CSV_PATH, sep=None, engine='python')  # allow pandas to autodetect delimiter
-# ensure all-numeric; coerce and drop rows with NaNs
+df = pd.read_csv(CSV_PATH, sep=None, engine='python')  
 df = df.apply(pd.to_numeric, errors='coerce').dropna().reset_index(drop=True)
 print("Loaded data shape (rows, cols):", df.shape)
 data_values = df.values.astype(np.float32)
@@ -98,7 +78,7 @@ class Encoder(nn.Module):
 
     def forward(self, x):
         h = self.net(x)
-        return self.fc_mu(h), self.fc_logvar(h), h  # return h for feature-matching if needed
+        return self.fc_mu(h), self.fc_logvar(h), h  
 
 class Decoder(nn.Module):
     def __init__(self, z_dim, output_dim):
@@ -108,7 +88,7 @@ class Decoder(nn.Module):
             nn.ReLU(),
             nn.Linear(128, 256),
             nn.ReLU(),
-            nn.Linear(256, output_dim)  # numeric outputs: linear
+            nn.Linear(256, output_dim)  
         )
 
     def forward(self, z):
@@ -130,8 +110,8 @@ class Discriminator(nn.Module):
         self.out = SNLinear(128, 1)
 
     def forward(self, x, return_feature=False):
-        h = self.net[0](x)  # apply sequential manually to retain feature
-        # Actually easier to run full net then extract penultimate features
+        h = self.net[0](x)  
+        
         h_full = self.net(x)
         logits = self.out(h_full)
         if return_feature:
@@ -285,42 +265,13 @@ with torch.no_grad():
     synth_scaled = G(z).cpu().numpy()
 synth = scaler.inverse_transform(synth_scaled)
 df_synth = pd.DataFrame(synth, columns=df.columns)
+
+# Post-process "quality" column: round to integer and clip to 1-5
+if 'quality' in df_synth.columns:
+    df_synth['quality'] = df_synth['quality'].round().clip(1, 5).astype(int)
+
 OUTPUT_PATH = r"C:\Users\rayud\OneDrive\Pictures\Desktop\vae-gan\synthetic_data.csv"
 
 print("Saved synthetic_data.csv to", OUT_DIR)
 df_synth.to_csv(OUTPUT_PATH, index=False)
-# ----------------------------
-# Evaluation: per-feature KS test + correlation matrix MSE + PCA plot
-# ----------------------------
-print("\n=== Evaluation ===")
-real = data_values
-synth = synth
 
-# KS test per feature
-ks_pvals = []
-for i, col in enumerate(df.columns):
-    stat, pval = ks_2samp(real[:, i], synth[:, i])
-    ks_pvals.append((col, stat, pval))
-    print(f"KS test - {col}: stat={stat:.4f}, p={pval:.4f}")
-
-# Correlation matrices and MSE
-real_corr = np.corrcoef(real, rowvar=False)
-synth_corr = np.corrcoef(synth, rowvar=False)
-corr_mse = np.mean((real_corr - synth_corr)**2)
-print(f"\nCorrelation matrix MSE: {corr_mse:.6f}")
-
-# PCA scatter
-pca = PCA(n_components=2)
-combined = np.vstack([real, synth])
-lbl = np.array([0]*real.shape[0] + [1]*synth.shape[0])
-proj = pca.fit_transform(combined)
-plt.figure(figsize=(6,5))
-plt.scatter(proj[lbl==0,0][:1000], proj[lbl==0,1][:1000], alpha=0.3, label='real', s=8)
-plt.scatter(proj[lbl==1,0][:1000], proj[lbl==1,1][:1000], alpha=0.3, label='synth', s=8)
-plt.legend()
-plt.title("PCA: real vs synthetic (first 1000 each)")
-plt.tight_layout()
-plt.savefig(os.path.join(OUT_DIR, "pca_real_vs_synth.png"))
-print("Saved PCA plot to", os.path.join(OUT_DIR, "pca_real_vs_synth.png"))
-
-print("\nDone.")

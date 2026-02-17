@@ -6,9 +6,7 @@ from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
 from scipy.spatial.distance import jensenshannon
 from scipy.stats import entropy
 
-# -------------------------------------------------------
-# LOAD ORIGINAL AND SYNTHETIC DATA
-# -------------------------------------------------------
+
 
 original_path = r"C:\Users\rayud\OneDrive\Pictures\Desktop\vae-gan\data.csv"
 synthetic_path = r"C:\Users\rayud\OneDrive\Pictures\Desktop\vae-gan\synthetic_data.csv"
@@ -24,9 +22,7 @@ else:
         f"Mismatch! Original has {df_real.shape[1]} cols, synthetic has {df_syn.shape[1]}."
     )
 
-# -------------------------------------------------------
-# CREATE "comparison" DIRECTORY
-# -------------------------------------------------------
+
 
 base_dir = os.path.dirname(original_path)
 save_dir = os.path.join(base_dir, "comparison")
@@ -154,9 +150,7 @@ if df_real.shape[1] >= 2:
 
     print("Saved scatter plots.")
 
-# -------------------------------------------------------
-# DONE
-# -------------------------------------------------------
+
 
 print("\n✔ Comparison Complete!")
 print(f"All results saved in folder:\n{save_dir}")
