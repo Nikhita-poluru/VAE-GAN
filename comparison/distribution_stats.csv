@@ -1,0 +1,15 @@
+Feature,KS stat,KS p-value,KL div,JS div,Wasserstein,Mean Δ,Std Δ
+Melt temperature,0.0441,0.0729,0.1586,0.0728,0.2013,0.1959,0.3007
+Mold temperature,0.07,0.0005,0.2222,0.1321,0.0807,0.0123,0.106
+time_to_fill,0.1296,0.0,0.4355,0.2196,0.4866,0.2991,0.53
+ZDx - Plasticizing time,0.0951,0.0,0.34,0.1648,0.0862,0.0305,0.1467
+ZUx - Cycle time,0.0921,0.0,0.1235,0.1534,0.0268,0.024,0.0144
+SKx - Closing force,0.0692,0.0006,0.1437,0.1092,1.5047,0.7166,1.4839
+SKs - Clamping force peak value,0.048,0.0396,0.0631,0.0837,1.1825,0.2282,1.2466
+Ms - Torque peak value current cycle,0.049,0.0338,0.114,0.0897,0.44,0.2889,0.4185
+Mm - Torque mean value current cycle,0.0189,0.916,0.0588,0.0566,0.1011,0.0035,0.1273
+APSs - Specific back pressure peak value,0.0506,0.0259,0.0879,0.0993,0.0954,0.0343,0.1198
+APVs - Specific injection pressure peak value,0.0919,0.0,0.2904,0.1539,5.3911,3.3487,7.4575
+CPn - Screw position at the end of hold pressure,0.0508,0.0251,0.1544,0.1016,0.0149,0.0066,0.0216
+SVo - Shot volume,0.0521,0.0199,0.1367,0.1088,0.0161,0.002,0.024
+quality,0.2237,0.0,0.2244,0.2155,0.5928,0.5928,0.2095

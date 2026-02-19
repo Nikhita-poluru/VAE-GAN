@@ -1,156 +1,206 @@
-import pandas as pd
-import numpy as np
-import matplotlib.pyplot as plt
 import os
-from sklearn.metrics import mean_squared_error, mean_absolute_error, r2_score
+import numpy as np
+import pandas as pd
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from scipy.stats import ks_2samp, entropy, wasserstein_distance
 from scipy.spatial.distance import jensenshannon
-from scipy.stats import entropy
+from sklearn.decomposition import PCA
+from sklearn.preprocessing import StandardScaler
+from sklearn.ensemble import RandomForestRegressor
+from sklearn.model_selection import train_test_split
+from sklearn.metrics import r2_score, mean_absolute_error
+import warnings
+warnings.filterwarnings('ignore')
 
+# ─────────────────────────────────────────────
+# Paths
+# ─────────────────────────────────────────────
+ORIGINAL_PATH  = r"C:\Users\rayud\OneDrive\Pictures\Desktop\vae-gan\data.csv"
+SYNTHETIC_PATH = r"C:\Users\rayud\OneDrive\Pictures\Desktop\vae-gan\synthetic_data.csv"
 
+df_real = pd.read_csv(ORIGINAL_PATH)
+df_syn  = pd.read_csv(SYNTHETIC_PATH)
 
-original_path = r"C:\Users\rayud\OneDrive\Pictures\Desktop\vae-gan\data.csv"
-synthetic_path = r"C:\Users\rayud\OneDrive\Pictures\Desktop\vae-gan\synthetic_data.csv"
+if df_syn.shape[1] != df_real.shape[1]:
+    raise ValueError("Column mismatch")
 
-df_real = pd.read_csv(original_path)
-df_syn = pd.read_csv(synthetic_path)
+df_syn.columns = df_real.columns
 
-# Ensure same columns
-if df_syn.shape[1] == df_real.shape[1]:
-    df_syn.columns = df_real.columns
-else:
-    raise ValueError(
-        f"Mismatch! Original has {df_real.shape[1]} cols, synthetic has {df_syn.shape[1]}."
-    )
-
-
-
-base_dir = os.path.dirname(original_path)
+base_dir = os.path.dirname(ORIGINAL_PATH)
 save_dir = os.path.join(base_dir, "comparison")
-
 os.makedirs(save_dir, exist_ok=True)
-print(f"Saving all comparison files to: {save_dir}")
 
-# -------------------------------------------------------
-# 1. SUMMARY STATISTICS
-# -------------------------------------------------------
+real  = df_real.values.astype(np.float32)
+synth = df_syn.values.astype(np.float32)
 
-summary_real = df_real.describe()
-summary_syn = df_syn.describe()
+# ─────────────────────────────────────────────
+# 1. Distribution Statistics (Corrected KL/JS)
+# ─────────────────────────────────────────────
+print("=" * 60)
+print("1. PER-FEATURE DISTRIBUTION STATISTICS")
+print("=" * 60)
 
-summary_real.to_csv(os.path.join(save_dir, "real_summary.csv"))
-summary_syn.to_csv(os.path.join(save_dir, "synthetic_summary.csv"))
+rows = []
+for i, col in enumerate(df_real.columns):
+    r = real[:, i]
+    s = synth[:, i]
 
-print("Saved summary statistics.")
+    bins = np.histogram_bin_edges(np.concatenate([r, s]), bins=50)
 
-# -------------------------------------------------------
-# 2. ERROR METRICS
-# -------------------------------------------------------
+    r_hist, _ = np.histogram(r, bins=bins)
+    s_hist, _ = np.histogram(s, bins=bins)
 
-metrics = {}
+    r_hist = r_hist.astype(np.float64) + 1e-8
+    s_hist = s_hist.astype(np.float64) + 1e-8
 
-for col in df_real.columns:
-    y_true = df_real[col].values
-    y_pred = df_syn[col].values
+    r_hist /= r_hist.sum()
+    s_hist /= s_hist.sum()
 
-    # Match lengths
-    min_len = min(len(y_true), len(y_pred))
-    y_true = y_true[:min_len]
-    y_pred = y_pred[:min_len]
+    ks_stat, ks_p = ks_2samp(r, s)
+    kl  = float(entropy(r_hist, s_hist))
+    js  = float(jensenshannon(r_hist, s_hist))
+    wass = float(wasserstein_distance(r, s))
 
-    rmse = np.sqrt(mean_squared_error(y_true, y_pred))
-    mae = mean_absolute_error(y_true, y_pred)
-    mape = np.mean(np.abs((y_true - y_pred) / (y_true + 1e-8))) * 100
-    r2 = r2_score(y_true, y_pred)
+    rows.append({
+        'Feature': col,
+        'KS stat': round(ks_stat, 4),
+        'KS p-value': round(ks_p, 4),
+        'KL div': round(kl, 4),
+        'JS div': round(js, 4),
+        'Wasserstein': round(wass, 4),
+        'Mean ': round(abs(r.mean() - s.mean()), 4),
+        'Std ': round(abs(r.std() - s.std()), 4)
+    })
 
-    metrics[col] = [rmse, mae, mape, r2]
+    print(f"{col:<35} KS={ks_stat:.3f} JS={js:.3f} Wass={wass:.3f}")
 
-metrics_df = pd.DataFrame(metrics, index=["RMSE", "MAE", "MAPE", "R2"])
-metrics_df.to_csv(os.path.join(save_dir, "error_metrics.csv"))
+stats_df = pd.DataFrame(rows)
+stats_df.to_csv(os.path.join(save_dir, "distribution_stats.csv"), index=False)
 
-print("Saved RMSE/MAE/MAPE/R2 metrics.")
+# ─────────────────────────────────────────────
+# 2. Correlation Structure (NaN-safe)
+# ─────────────────────────────────────────────
+print("\n" + "=" * 60)
+print("2. CORRELATION STRUCTURE")
+print("=" * 60)
 
-# -------------------------------------------------------
-# 3. KL & JS DIVERGENCE
-# -------------------------------------------------------
+real_corr  = np.nan_to_num(np.corrcoef(real,  rowvar=False))
+synth_corr = np.nan_to_num(np.corrcoef(synth, rowvar=False))
 
-divergence = {}
+corr_mse = float(np.mean((real_corr - synth_corr) ** 2))
+corr_mae = float(np.mean(np.abs(real_corr - synth_corr)))
 
-for col in df_real.columns:
-    p = df_real[col].value_counts(normalize=True).sort_index()
-    q = df_syn[col].value_counts(normalize=True).sort_index()
+print(f"Correlation MSE : {corr_mse:.6f}")
+print(f"Correlation MAE : {corr_mae:.6f}")
 
-    # Align lengths
-    idx = p.index.union(q.index)
-    p = p.reindex(idx, fill_value=1e-12)
-    q = q.reindex(idx, fill_value=1e-12)
+fig, axes = plt.subplots(1, 3, figsize=(18, 5))
+vmin, vmax = -1, 1
 
-    kl = entropy(p, q)
-    js = jensenshannon(p, q)
+axes[0].imshow(real_corr, cmap='RdBu_r', vmin=vmin, vmax=vmax)
+axes[0].set_title("Real Correlation")
 
-    divergence[col] = [kl, js]
+axes[1].imshow(synth_corr, cmap='RdBu_r', vmin=vmin, vmax=vmax)
+axes[1].set_title("Synthetic Correlation")
 
-divergence_df = pd.DataFrame(divergence, index=["KL Divergence", "JS Divergence"])
-divergence_df.to_csv(os.path.join(save_dir, "distribution_divergence.csv"))
+axes[2].imshow(real_corr - synth_corr, cmap='coolwarm', vmin=-0.5, vmax=0.5)
+axes[2].set_title(f"Difference (MSE={corr_mse:.4f})")
 
-print("Saved KL & JS divergence.")
-
-# -------------------------------------------------------
-# 4. HISTOGRAMS FOR EACH COLUMN
-# -------------------------------------------------------
-
-for col in df_real.columns:
-    plt.figure(figsize=(7,4))
-    plt.hist(df_real[col], bins=30, alpha=0.6, label="Real")
-    plt.hist(df_syn[col], bins=30, alpha=0.6, label="Synthetic")
-    plt.title(f"Distribution Comparison — {col}")
-    plt.legend()
-    plt.savefig(os.path.join(save_dir, f"hist_{col}.png"))
-    plt.close()
-
-print("Saved histograms.")
-
-# -------------------------------------------------------
-# 5. CORRELATION HEATMAPS
-# -------------------------------------------------------
-
-plt.figure(figsize=(8,6))
-plt.imshow(df_real.corr(), cmap="viridis")
-plt.colorbar()
-plt.title("Real Data Correlation Heatmap")
-plt.savefig(os.path.join(save_dir, "real_correlation_heatmap.png"))
+plt.tight_layout()
+plt.savefig(os.path.join(save_dir, "correlation_comparison.png"))
 plt.close()
 
-plt.figure(figsize=(8,6))
-plt.imshow(df_syn.corr(), cmap="viridis")
-plt.colorbar()
-plt.title("Synthetic Data Correlation Heatmap")
-plt.savefig(os.path.join(save_dir, "synthetic_correlation_heatmap.png"))
+# ─────────────────────────────────────────────
+# 3. PCA Overlap (Leakage Fixed)
+# ─────────────────────────────────────────────
+print("\n" + "=" * 60)
+print("3. PCA VISUAL OVERLAP")
+print("=" * 60)
+
+scaler = StandardScaler()
+real_scaled = scaler.fit_transform(real)
+synth_scaled = scaler.transform(synth)
+
+pca = PCA(n_components=2)
+real_pca = pca.fit_transform(real_scaled)
+synth_pca = pca.transform(synth_scaled)
+
+plt.figure(figsize=(7, 5))
+plt.scatter(real_pca[:, 0], real_pca[:, 1],
+            alpha=0.4, s=10, label='Real', color='steelblue')
+plt.scatter(synth_pca[:, 0], synth_pca[:, 1],
+            alpha=0.4, s=10, label='Synthetic', color='tomato')
+
+plt.title(f"PCA Overlap (var explained: {pca.explained_variance_ratio_.sum():.1%})")
+plt.legend()
+plt.tight_layout()
+plt.savefig(os.path.join(save_dir, "pca_overlap.png"))
 plt.close()
 
-print("Saved heatmaps.")
+# ─────────────────────────────────────────────
+# 4. TSTR (Correct Evaluation)
+# ─────────────────────────────────────────────
+print("\n" + "=" * 60)
+print("4. TRAIN-ON-SYNTHETIC TEST-ON-REAL")
+print("=" * 60)
 
-# -------------------------------------------------------
-# 6. SCATTER PLOTS
-# -------------------------------------------------------
+def tstr_score(X_train, y_train, X_test, y_test):
+    model = RandomForestRegressor(n_estimators=100,
+                                  random_state=42,
+                                  n_jobs=-1)
+    model.fit(X_train, y_train)
+    pred = model.predict(X_test)
+    return r2_score(y_test, pred), mean_absolute_error(y_test, pred)
 
-if df_real.shape[1] >= 2:
-    c1, c2 = df_real.columns[:2]
+tstr_rows = []
 
-    plt.figure(figsize=(6,5))
-    plt.scatter(df_real[c1], df_real[c2], alpha=0.5)
-    plt.title(f"Real Scatter ({c1} vs {c2})")
-    plt.savefig(os.path.join(save_dir, "real_scatter.png"))
-    plt.close()
+for i, target_col in enumerate(df_real.columns):
+    feat_idx = [j for j in range(real.shape[1]) if j != i]
 
-    plt.figure(figsize=(6,5))
-    plt.scatter(df_syn[c1], df_syn[c2], alpha=0.5)
-    plt.title(f"Synthetic Scatter ({c1} vs {c2})")
-    plt.savefig(os.path.join(save_dir, "synthetic_scatter.png"))
-    plt.close()
+    Xr = real[:, feat_idx]
+    yr = real[:, i]
 
-    print("Saved scatter plots.")
+    Xr_tr, Xr_te, yr_tr, yr_te = train_test_split(
+        Xr, yr, test_size=0.2, random_state=42)
+
+    # Baseline TRTR
+    r2_trtr, _ = tstr_score(Xr_tr, yr_tr, Xr_te, yr_te)
+
+    # TSTR
+    Xs = synth[:, feat_idx]
+    ys = synth[:, i]
+
+    r2_tstr, _ = tstr_score(Xs, ys, Xr_te, yr_te)
+
+    tstr_rows.append({
+        'Target': target_col,
+        'TRTR R²': round(r2_trtr, 4),
+        'TSTR R²': round(r2_tstr, 4),
+        'R² gap': round(r2_trtr - r2_tstr, 4)
+    })
+
+    print(f"{target_col:<35} TRTR={r2_trtr:.3f}  TSTR={r2_tstr:.3f}")
+
+tstr_df = pd.DataFrame(tstr_rows)
+tstr_df.to_csv(os.path.join(save_dir, "tstr_metrics.csv"), index=False)
+
+avg_gap = tstr_df['R² gap'].mean()
+
+# ─────────────────────────────────────────────
+# Summary
+# ─────────────────────────────────────────────
+print("\n" + "=" * 60)
+print("SUMMARY")
+print("=" * 60)
+
+print(f"Avg KS stat       : {stats_df['KS stat'].mean():.4f}")
+print(f"Avg JS divergence : {stats_df['JS div'].mean():.4f}")
+print(f"Avg Wasserstein   : {stats_df['Wasserstein'].mean():.4f}")
+print(f"Correlation MSE   : {corr_mse:.6f}")
+print(f"Avg TSTR R² gap   : {avg_gap:.4f}")
 
 
 
-print("\n✔ Comparison Complete!")
-print(f"All results saved in folder:\n{save_dir}")
+print(f"\nAll files saved to: {save_dir}")
+print("\n✔ Evaluation Complete!")
